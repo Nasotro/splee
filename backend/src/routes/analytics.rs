@@ -96,7 +96,7 @@ pub struct Totals {
     bounce_rate: Option<f64>,
     #[serde(flatten)]
     engagement: Engagement,
-    /// What Claude Code reported for the agent runs started in the range. A mailbox filter leaves it out, since runs
+    /// What Ollama model inference cost for the agent runs started in the range (currently zero). A mailbox filter leaves it out, since runs
     /// don't belong to a mailbox.
     claude_cost_micros: i64,
     email_cost_micros: i64,

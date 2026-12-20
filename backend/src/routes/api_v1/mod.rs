@@ -23,7 +23,7 @@ use uuid::Uuid;
 use super::attachments;
 use super::util_idempotency;
 use crate::auth::{self, KeyAuth};
-use crate::company_filters::{Claude, Model};
+use crate::company_filters::{Model, Ollama};
 use crate::error::{AppError, AppResult};
 use crate::models::Ts;
 use crate::ownership;
@@ -39,7 +39,7 @@ pub(super) use runs::*;
 pub(super) use sales::*;
 
 pub fn router(state: &AppState) -> Router<AppState> {
-    router_with(state, Arc::new(Claude))
+    router_with(state, Arc::new(Ollama))
 }
 
 /// `model` reads POST /v1/companies/filters' descriptions. Tests pass a fake.

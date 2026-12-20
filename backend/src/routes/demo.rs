@@ -40,7 +40,7 @@ pub fn client_ip(headers: &HeaderMap, peer: SocketAddr) -> String {
         .unwrap_or_else(|| peer.ip().to_string())
 }
 
-/// Signed-out visitors run the agent on the host's Claude account, so a host can turn that off with PUBLIC_AGENT=false.
+/// Signed-out visitors use the host's local agent resources, so a host can turn that off with PUBLIC_AGENT=false.
 pub fn check_public_agent(state: &AppState) -> AppResult<()> {
     if state.cfg.public_agent {
         return Ok(());

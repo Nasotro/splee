@@ -26,7 +26,7 @@ const MAX_CITY: usize = 100;
 const MAX_NOTE: usize = 300;
 const BUDGET: f64 = 0.05;
 
-/// Each one is a Claude call, so it has its own hour, shared by the Companies page, the API and MCP.
+/// Each one is a model call, so it has its own hour, shared by the Companies page, the API and MCP.
 static LIMITER: LazyLock<RateLimiter> =
     LazyLock::new(|| RateLimiter::new(Limits { per_hour: 30, in_flight: 3, what: "searches from a description" }));
 
@@ -73,15 +73,15 @@ fn without_scope<S: Serializer>(filters: &SearchQuery, s: S) -> Result<S::Ok, S:
     value.serialize(s)
 }
 
-/// Whoever reads the description. Tests swap in a fake, so they never call Claude.
+/// Whoever reads the description. Tests swap in a fake, so they never call Ollama.
 pub trait Model: Send + Sync {
     /// The answer, None when the model gave none that parsed, and what the call cost.
     fn answer<'a>(&'a self, state: &'a AppState, system: &'a str, prompt: &'a str) -> BoxFuture<'a, anyhow::Result<(Option<Answer>, f64)>>;
 }
 
-pub struct Claude;
+pub struct Ollama;
 
-impl Model for Claude {
+impl Model for Ollama {
     fn answer<'a>(&'a self, state: &'a AppState, system: &'a str, prompt: &'a str) -> BoxFuture<'a, anyhow::Result<(Option<Answer>, f64)>> {
         Box::pin(async move {
             let text = json!({"type": "string"});
@@ -136,7 +136,7 @@ pub async fn describe(state: &AppState, model: &dyn Model, org_id: Uuid, query: 
     let (answer, cost) = model.answer(state, SYSTEM, &prompt).await?;
     // Calls outside a run, like the support assistant's, have no agent_runs row to add the cost to, so the log is the record.
     tracing::info!(%org_id, cost_usd = cost, "turned a description into company filters");
-    let answer = answer.ok_or_else(|| anyhow!("Claude gave no filters"))?;
+    let answer = answer.ok_or_else(|| anyhow!("Ollama gave no filters"))?;
     // The prompt lists only the most common categories, but any category a company has is searchable.
     let mut known = categories.to_vec();
     let category = category_key(&answer.category);
@@ -226,7 +226,7 @@ pub(crate) mod tests {
     use crate::error::AppError;
     use crate::state::AppState;
 
-    /// Gives the same answer every time and keeps every prompt it got, so tests never call Claude.
+    /// Gives the same answer every time and keeps every prompt it got, so tests never call Ollama.
     pub(crate) struct Fake {
         pub answer: Answer,
         pub prompts: Mutex<Vec<String>>,

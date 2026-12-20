@@ -385,7 +385,7 @@ pub struct ProjectSettings {
     // The email finders are in project_finders since migration 0129. See routes/finders.rs.
     /// Keeps working campaigns stocked with written emails within the monthly budget and lead cap (see autopilot.rs).
     pub autopilot: bool,
-    /// Claude spend a calendar month (UTC) may reach, counting runs started by hand.
+    /// Model spend a calendar month (UTC) may reach, counting runs started by hand.
     pub autopilot_budget_micros: i64,
     /// New leads emailed a month. Past it, first emails wait for the next month while autopilot is on.
     pub autopilot_lead_cap: i32,

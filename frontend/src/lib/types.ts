@@ -421,7 +421,7 @@ export interface ProjectSettings extends CrmStatus {
   instagram_failed_at: string | null;
   /** Keeps working campaigns stocked with written emails within the monthly budget and lead cap. */
   autopilot: boolean;
-  /** Claude spend a calendar month (UTC) may reach, counting runs started by hand. */
+  /** Model spend a calendar month (UTC) may reach, counting runs started by hand. */
   autopilot_budget_micros: number;
   /** New leads emailed a month. Past it, first emails wait for the next month while autopilot is on. */
   autopilot_lead_cap: number;
@@ -538,7 +538,7 @@ export interface ProjectStats {
     replies: number;
     hot: number;
     meetings: number;
-    ai_cost_micros: number; // what Claude reports for the agent's runs
+    ai_cost_micros: number; // model API spend; zero for local Ollama
     email_cost_micros: number; // sent emails times each mailbox's cost_per_email_micros
     spend_micros: number; // ai + email
     cost_per_hot_micros: number | null;

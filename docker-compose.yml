@@ -2,15 +2,52 @@ services:
   db:
     image: postgres:17-alpine
     container_name: splee-db
-    network_mode: bridge
     environment:
       POSTGRES_USER: splee
       POSTGRES_PASSWORD: splee
       POSTGRES_DB: splee
     ports:
       # Loopback only: the password above is public. Never publish this port on a server.
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U splee -d splee"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     volumes:
       - splee-db:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  backend:
+    image: rust:1.93
+    container_name: splee-backend
+    working_dir: /app
+    command: ["cargo", "run", "--locked", "--bin", "splee"]
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgres://splee:splee@db:5432/splee
+      BIND_ADDR: 0.0.0.0:8787
+      OLLAMA_URL: http://host.docker.internal:11434
+      CARGO_TARGET_DIR: /target
+      RUST_LOG: info
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./backend:/app
+      - splee-cargo-home:/usr/local/cargo
+      - splee-cargo-target:/target
+    ports:
+      # Loopback only: expose only the Next.js frontend over HTTPS in production.
+      - "127.0.0.1:8787:8787"
+    restart: unless-stopped
+
 volumes:
   splee-db:
+  splee-cargo-home:
+    external: true
+  splee-cargo-target:
+    external: true

@@ -1,5 +1,5 @@
 //! Meeting briefs: a day before a lead's booked call, the agent writes the team a short page on who they are, what their
-//! company is up to, what was said so far, what they did lately and what to ask. One Claude call per brief, from what
+//! company is up to, what was said so far, what they did lately and what to ask. One model call per brief, from what
 //! Splee already knows, without searching the web. A brief written on its own goes to the project's chats and to the
 //! lead's owner by email, or to the team when nobody owns the lead. One asked for from the lead's window just shows there.
 

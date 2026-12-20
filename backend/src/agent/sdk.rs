@@ -1,25 +1,24 @@
-//! One Claude call: a prompt in, a typed JSON answer out. Drives the local `claude` CLI through
-//! claude-agent-sdk-rs and turns its tool calls into run events.
+//! One Ollama call: a prompt in, a typed JSON answer out. In-process MCP tools and safe web tools
+//! are exposed as Ollama function calls and turned into run events.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use claude_agent_sdk_rs::{ClaudeAgentOptions, ClaudeClient, ContentBlock, McpServerConfig, McpServers, Message, Tools};
-use futures::StreamExt;
+use claude_agent_sdk_rs::{McpServerConfig, SdkMcpServer};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{
-    Ctx, ask, bluesky, channels, directory, discourse, hashnode, hiring, lemmy, linkedin, mastodon, nostr, places, reddit, stackexchange, threads, tumblr, x,
-    youtube,
-};
+use super::{Ctx, ask, bluesky, channels, directory, discourse, hashnode, hiring, lemmy, linkedin, mastodon, nostr, places, reddit, stackexchange, threads, tumblr, x, youtube};
 use crate::events;
 use crate::state::AppState;
 
-const WEB_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
+const WEB_SEARCH: &str = "WebSearch";
+const WEB_FETCH: &str = "WebFetch";
+const MAX_WEB_RESPONSE_BYTES: usize = 512 * 1024;
+const MAX_WEB_TEXT_CHARS: usize = 12_000;
 
 pub struct Call {
     pub system: String,
@@ -35,9 +34,10 @@ pub struct Call {
     /// Offers the tool that lists a company's open roles from its job board.
     pub hiring: bool,
     pub max_turns: u32,
+    /// Retained for agent callers; local Ollama inference does not apply or accrue an API budget.
     pub budget_usd: f64,
     pub timeout: Duration,
-    /// In-process MCP servers by name, and the tools from them Claude may use. When set they replace the X tools a
+    /// In-process MCP servers by name, and the tools from them Ollama may use. When set they replace the X tools a
     /// research call gets otherwise.
     pub servers: HashMap<String, McpServerConfig>,
     pub server_tools: Vec<String>,
@@ -93,7 +93,7 @@ struct Attempt {
     error: Option<String>,
 }
 
-/// Runs the call, retrying once when Claude ends without a structured answer that parses as `T`.
+/// Runs the call, retrying once when Ollama ends without a structured answer that parses as `T`.
 /// With a run context, tool calls become events and the cost is added to the run.
 pub async fn ask<T: DeserializeOwned>(state: &AppState, run: Option<&Ctx>, call: &Call) -> anyhow::Result<T> {
     let mut problem = String::new();
@@ -118,27 +118,24 @@ pub async fn ask<T: DeserializeOwned>(state: &AppState, run: Option<&Ctx>, call:
             (None, Some(error)) => problem = error,
             (None, None) => problem = "no structured answer".into(),
         }
-        tracing::warn!(try_no, %problem, "claude returned no usable answer");
+        tracing::warn!(try_no, %problem, "Ollama returned no usable answer");
     }
-    Err(anyhow!("Claude did not return a usable answer ({problem})"))
+    Err(anyhow!("Ollama did not return a usable answer ({problem})"))
 }
 
-/// One attempt and no retry, for callers that pay per message and cap their spend: the answer, if it parsed as `T`, and
-/// what the call cost either way.
+/// One attempt and no retry: the answer, if it parsed as `T`, and the call's cost (zero for local Ollama).
 pub async fn ask_once<T: DeserializeOwned>(state: &AppState, call: &Call) -> anyhow::Result<(Option<T>, f64)> {
     let attempt = once(state, None, call, call.prompt.clone()).await?;
     let parsed = attempt.output.and_then(|value| serde_json::from_value(value).ok());
     if parsed.is_none() {
-        tracing::warn!(error = ?attempt.error, "claude returned no usable answer");
+        tracing::warn!(error = ?attempt.error, "Ollama returned no usable answer");
     }
     Ok((parsed, attempt.cost))
 }
 
 async fn once(state: &AppState, run: Option<&Ctx>, call: &Call, mut prompt: String) -> anyhow::Result<Attempt> {
-    let tools: Vec<String> = if call.web { WEB_TOOLS.iter().map(|t| t.to_string()).collect() } else { vec![] };
-    let mut allowed = tools.clone();
     let mut servers = call.servers.clone();
-    allowed.extend(call.server_tools.iter().cloned());
+    let mut allowed = call.server_tools.clone();
     if let (true, true, Some(bird)) = (call.web, servers.is_empty(), &state.cfg.bird_bin) {
         servers.insert("x".to_string(), x::server(bird.clone(), None));
         allowed.extend([x::SEARCH.to_string(), x::READ.to_string()]);
@@ -164,74 +161,406 @@ async fn once(state: &AppState, run: Option<&Ctx>, call: &Call, mut prompt: Stri
         allowed.push(hiring::JOB_OPENINGS.to_string());
         prompt.push_str(hiring::GUIDANCE);
     }
-    let opts = ClaudeAgentOptions::builder()
-        // `tools` only picks built-in tools. MCP tools such as the X ones just need to be allowed.
-        .tools(Tools::List(tools))
-        .allowed_tools(allowed)
-        .mcp_servers(McpServers::Dict(servers))
-        // Never load the host user's ~/.claude settings, CLAUDE.md or plugins.
-        .setting_sources(vec![])
-        .cwd(std::env::temp_dir())
-        .model(call.model.clone().unwrap_or_else(|| state.cfg.agent_model.clone()))
-        .system_prompt(call.system.clone())
-        .max_turns(call.max_turns)
-        .max_budget_usd(call.budget_usd)
-        .output_format(json!({"type": "json_schema", "schema": call.schema}))
-        // stderr is piped by the SDK. Reading it keeps a chatty CLI from blocking on a full pipe.
-        .stderr_callback(Arc::new(|line: String| tracing::debug!(target: "claude_cli", "{}", line.trim_end())))
-        .skip_version_check(true)
-        .build();
+    let (tools, handlers) = ollama_tools(call, &servers, &allowed).await?;
+    let client = reqwest::Client::builder().timeout(call.timeout).build()?;
+    let endpoint = format!("{}/api/chat", state.cfg.ollama_url.trim_end_matches('/'));
+    let mut messages = vec![json!({"role": "system", "content": call.system}), json!({"role": "user", "content": prompt})];
 
-    // ClaudeClient rather than query_stream: only the client answers the CLI's calls to in-process MCP tools.
-    let mut guard = DisconnectOnDrop(Some(ClaudeClient::new(opts)));
-    let client = guard.0.as_mut().expect("just set");
-    client.connect().await.context("could not start the Claude CLI")?;
-    let attempt = tokio::time::timeout(call.timeout, async {
-        client.query(prompt).await.context("could not send the prompt to the Claude CLI")?;
-        read_answer(state, run, client).await
-    })
-    .await;
-    attempt.map_err(|_| anyhow!("Claude did not finish within {} minutes", call.timeout.as_secs().div_ceil(60)))?
-}
-
-/// Dropping a ClaudeClient does not stop the CLI: the SDK's reader task keeps it alive. So this disconnects a
-/// connected client on every path, including a cancelled run, which drops `once` mid-await. Without it the CLI
-/// kept working, and spending, until its turn ended. A cancel during `connect()` itself still isn't covered.
-struct DisconnectOnDrop(Option<ClaudeClient>);
-
-impl Drop for DisconnectOnDrop {
-    fn drop(&mut self) {
-        let (Some(mut client), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) else { return };
-        // A CLI still mid-turn won't exit on its own, and giving up on the wait drops the child, which the vendored
-        // SDK spawns with kill_on_drop.
-        runtime.spawn(async move {
-            let _ = tokio::time::timeout(Duration::from_secs(10), client.disconnect()).await;
-        });
-    }
-}
-
-async fn read_answer(state: &AppState, run: Option<&Ctx>, client: &ClaudeClient) -> anyhow::Result<Attempt> {
-    let mut stream = client.receive_response();
-    while let Some(message) = stream.next().await {
-        match message.context("Claude CLI stream failed")? {
-            Message::Assistant(msg) => {
-                let Some(ctx) = run else { continue };
-                for block in msg.message.content {
-                    match block {
-                        ContentBlock::ToolUse(tool) if tool.name != "StructuredOutput" => report_tool(state, ctx, &tool.name, tool.input).await,
-                        ContentBlock::Text(text) => report_text(state, ctx, &text.text).await,
-                        _ => {}
-                    }
+    tokio::time::timeout(call.timeout, async {
+        for _ in 0..call.max_turns.max(1) {
+            let mut request = json!({
+                "model": call.model.as_deref().unwrap_or(&state.cfg.agent_model),
+                "messages": messages,
+                "stream": false,
+                "think": false,
+                "options": {"temperature": 0}
+            });
+            if tools.is_empty() {
+                // Only constrain output format when no tools are offered; combining `format` and `tools`
+                // causes Ollama models (e.g. qwen3:8b) to skip tool calls and hallucinate JSON directly.
+                request["format"] = call.schema.clone();
+            } else {
+                request["tools"] = json!(tools);
+            }
+            let response = client
+                .post(&endpoint)
+                .json(&request)
+                .send()
+                .await
+                .context("could not connect to Ollama; make sure its local service is running")?
+                .error_for_status()
+                .context("Ollama returned an unsuccessful response")?
+                .json::<Value>()
+                .await
+                .context("Ollama returned invalid JSON")?;
+            let message = response.get("message").cloned().ok_or_else(|| anyhow!("Ollama response did not contain a message"))?;
+            let tool_calls = message["tool_calls"].as_array().cloned().unwrap_or_default();
+            if tool_calls.is_empty() {
+                let content = message["content"].as_str().unwrap_or_default().to_string();
+                if let Ok(parsed) = serde_json::from_str::<Value>(&content) {
+                    return Ok(Attempt { output: Some(parsed), cost: 0.0, error: None });
                 }
+                if tools.is_empty() {
+                    return Ok(Attempt {
+                        output: None,
+                        cost: 0.0,
+                        error: (!content.trim().is_empty())
+                            .then(|| format!("Ollama did not return valid JSON: {}", content.chars().take(240).collect::<String>())),
+                    });
+                }
+                // Tool loop completed with prose; make one schema-constrained call (without tools) to extract JSON.
+                messages.push(message);
+                messages.push(json!({
+                    "role": "user",
+                    "content": "Return only a JSON object matching the requested schema based strictly on the tool results and answer above. Do not invent facts or omit required fields."
+                }));
+                let finalize_request = json!({
+                    "model": call.model.as_deref().unwrap_or(&state.cfg.agent_model),
+                    "messages": messages,
+                    "stream": false,
+                    "format": call.schema,
+                    "think": false,
+                    "options": {"temperature": 0}
+                });
+                let finalize_response = client
+                    .post(&endpoint)
+                    .json(&finalize_request)
+                    .send()
+                    .await
+                    .context("could not connect to Ollama while formatting final JSON")?
+                    .error_for_status()
+                    .context("Ollama returned an unsuccessful response while formatting final JSON")?
+                    .json::<Value>()
+                    .await
+                    .context("Ollama returned invalid JSON while formatting final JSON")?;
+                let final_content = finalize_response["message"]["content"].as_str().unwrap_or_default();
+                return Ok(Attempt {
+                    output: serde_json::from_str(final_content).ok(),
+                    cost: 0.0,
+                    error: (!final_content.trim().is_empty())
+                        .then(|| format!("Ollama did not return valid JSON: {}", final_content.chars().take(240).collect::<String>())),
+                });
             }
-            Message::Result(result) => {
-                let error = result.is_error.then(|| result.result.clone().filter(|r| !r.is_empty()).unwrap_or(result.subtype.clone()));
-                return Ok(Attempt { output: result.structured_output, cost: result.total_cost_usd.unwrap_or(0.0), error });
+
+            messages.push(message);
+            for tool_call in tool_calls {
+                let name = tool_call["function"]["name"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("Ollama returned a tool call without a name"))?;
+                let input = tool_call["function"]["arguments"].clone();
+                if let Some(ctx) = run {
+                    report_tool(state, ctx, name, input.clone()).await;
+                }
+                let result = match name {
+                    WEB_SEARCH => web_search(input["query"].as_str().unwrap_or_default())
+                        .await
+                        .unwrap_or_else(|e| format!("Tool error: {e}. Try a different search query.")),
+                    WEB_FETCH => web_fetch(input["url"].as_str().unwrap_or_default())
+                        .await
+                        .unwrap_or_else(|e| format!("Tool error: {e}. Try a different URL or use WebSearch instead.")),
+                    _ => call_mcp_tool(&handlers, name, input)
+                        .await
+                        .unwrap_or_else(|e| format!("Tool error: {e}")),
+                };
+                messages.push(json!({"role": "tool", "tool_name": name, "content": result}));
             }
-            _ => {}
+        }
+        Ok(Attempt {
+            output: None,
+            cost: 0.0,
+            error: Some("Ollama reached the tool-call limit without returning a structured answer".into()),
+        })
+    })
+    .await
+    .map_err(|_| anyhow!("Ollama did not finish within {} minutes", call.timeout.as_secs().div_ceil(60)))?
+}
+
+struct McpToolTarget {
+    server: Arc<dyn SdkMcpServer>,
+    tool: String,
+}
+
+async fn ollama_tools(
+    call: &Call,
+    servers: &HashMap<String, McpServerConfig>,
+    allowed: &[String],
+) -> anyhow::Result<(Vec<Value>, HashMap<String, McpToolTarget>)> {
+    let mut definitions = Vec::new();
+    let mut handlers = HashMap::new();
+    if call.web {
+        definitions.extend([
+            json!({"type": "function", "function": {"name": WEB_SEARCH, "description": "Search the public web for relevant pages.", "parameters": {
+                "type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]
+            }}}),
+            json!({"type": "function", "function": {"name": WEB_FETCH, "description": "Read the text of a public web page.", "parameters": {
+                "type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]
+            }}}),
+        ]);
+    }
+    for (server_name, config) in servers {
+        let McpServerConfig::Sdk(server) = config else {
+            anyhow::bail!("Ollama only supports in-process SDK MCP tools; unsupported server configuration: {server_name}");
+        };
+        let response = server.instance.handle_message(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await?;
+        for tool in response["result"]["tools"].as_array().into_iter().flatten() {
+            let tool_name = tool["name"].as_str().context("MCP tool has no name")?;
+            let qualified_name = format!("mcp__{server_name}__{tool_name}");
+            if !allowed.iter().any(|name| name == &qualified_name) {
+                continue;
+            }
+            definitions.push(json!({"type": "function", "function": {
+                "name": qualified_name,
+                "description": tool["description"].as_str().unwrap_or_default(),
+                "parameters": tool["inputSchema"].clone()
+            }}));
+            handlers.insert(
+                qualified_name,
+                McpToolTarget {
+                    server: server.instance.clone(),
+                    tool: tool_name.to_string(),
+                },
+            );
         }
     }
-    Err(anyhow!("Claude CLI exited without a result"))
+    Ok((definitions, handlers))
+}
+
+async fn call_mcp_tool(handlers: &HashMap<String, McpToolTarget>, name: &str, input: Value) -> anyhow::Result<String> {
+    let target = handlers.get(name).with_context(|| format!("Ollama called an unavailable tool: {name}"))?;
+    let response = target
+        .server
+        .handle_message(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": target.tool, "arguments": input}}))
+        .await?;
+    let result = &response["result"];
+    let text = result["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|content| content["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if result["isError"].as_bool().unwrap_or(false) {
+        Ok(format!("Tool error: {text}"))
+    } else {
+        Ok(text)
+    }
+}
+
+async fn web_search(query: &str) -> anyhow::Result<String> {
+    anyhow::ensure!(!query.trim().is_empty(), "web search query cannot be empty");
+    let mut url = reqwest::Url::parse("https://html.duckduckgo.com/html/")?;
+    url.query_pairs_mut().append_pair("q", query.trim());
+    let client = crate::hooks::public_client(&url).await?;
+    let response = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, "Splee local research agent")
+        .send()
+        .await
+        .context("web search request failed")?
+        .error_for_status()
+        .context("web search provider returned an unsuccessful response")?;
+    let body = read_limited_body(response).await?;
+    let html = String::from_utf8_lossy(&body);
+    let results = search_results(&html);
+    if results.is_empty() {
+        Ok("No public web results were found for that query.".into())
+    } else {
+        Ok(results.join("\n"))
+    }
+}
+
+async fn web_fetch(raw_url: &str) -> anyhow::Result<String> {
+    let mut url = reqwest::Url::parse(raw_url)?;
+    for redirect in 0..=4 {
+        validate_web_url(&url)?;
+        let client = crate::hooks::public_client(&url).await?;
+        let response = client
+            .get(url.clone())
+            .header(reqwest::header::USER_AGENT, "Splee local research agent")
+            .send()
+            .await
+            .context("web page request failed")?;
+        if response.status().is_redirection() {
+            anyhow::ensure!(redirect < 4, "web page redirected too many times");
+            let location = response.headers().get(reqwest::header::LOCATION).context("web page redirect did not include a location")?;
+            url = url.join(location.to_str()?)?;
+            continue;
+        }
+        let response = response.error_for_status().context("web page returned an unsuccessful response")?;
+        let body = read_limited_body(response).await?;
+        let text = html_text(&String::from_utf8_lossy(&body));
+        return Ok(format!("Page: {url}\n\n{}", text.chars().take(MAX_WEB_TEXT_CHARS).collect::<String>()));
+    }
+    anyhow::bail!("web page redirect handling ended unexpectedly")
+}
+
+fn validate_web_url(url: &reqwest::Url) -> anyhow::Result<()> {
+    anyhow::ensure!(matches!(url.scheme(), "http" | "https"), "only public HTTP and HTTPS pages can be fetched");
+    anyhow::ensure!(url.username().is_empty() && url.password().is_none(), "web page URLs cannot contain credentials");
+    anyhow::ensure!(matches!(url.port_or_known_default(), Some(80 | 443)), "web pages must use the standard HTTP or HTTPS port");
+    Ok(())
+}
+
+async fn read_limited_body(mut response: reqwest::Response) -> anyhow::Result<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        anyhow::ensure!(body.len() + chunk.len() <= MAX_WEB_RESPONSE_BYTES, "web page exceeded the 512 KiB response limit");
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+fn search_results(html: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut remaining = html;
+    while results.len() < 5 {
+        let Some(start) = remaining.find("<a") else { break };
+        remaining = &remaining[start..];
+        let Some(tag_end) = remaining.find('>') else { break };
+        let tag = &remaining[..=tag_end];
+        let Some(class) = tag_attribute(tag, "class") else {
+            remaining = &remaining[tag_end + 1..];
+            continue;
+        };
+        if !class.split_ascii_whitespace().any(|class| class == "result__a") {
+            remaining = &remaining[tag_end + 1..];
+            continue;
+        }
+        let Some(href) = tag_attribute(tag, "href") else {
+            remaining = &remaining[tag_end + 1..];
+            continue;
+        };
+        let title_end = remaining[tag_end + 1..].find("</a>").map(|index| tag_end + 1 + index).unwrap_or(tag_end + 1);
+        let title = html_text(&remaining[tag_end + 1..title_end]);
+        let href = decode_html(&href);
+        let target = reqwest::Url::parse(&href).or_else(|_| reqwest::Url::parse(&format!("https:{href}"))).ok().and_then(|url| {
+            if url.host_str().is_some_and(|host| host.ends_with("duckduckgo.com")) && url.path() == "/l/" {
+                url.query_pairs().find(|(key, _)| key == "uddg").map(|(_, value)| value.into_owned())
+            } else {
+                Some(url.to_string())
+            }
+        });
+        if let Some(target) = target.filter(|target| reqwest::Url::parse(target).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))) {
+            results.push(format!("- {} — {}", if title.is_empty() { target.clone() } else { title }, target));
+        }
+        remaining = remaining.get(title_end.saturating_add(4)..).unwrap_or_default();
+    }
+    results
+}
+
+fn tag_attribute(tag: &str, name: &str) -> Option<String> {
+    let mut remaining = tag.trim_start_matches('<').trim_end_matches('>').trim();
+    remaining = remaining.split_once(char::is_whitespace).map_or("", |(_, attrs)| attrs);
+    while !remaining.is_empty() {
+        remaining = remaining.trim_start();
+        let key_end = remaining.find(|ch: char| ch.is_whitespace() || ch == '=' || ch == '/').unwrap_or(remaining.len());
+        if key_end == 0 {
+            remaining = &remaining[1..];
+            continue;
+        }
+        let key = &remaining[..key_end];
+        remaining = remaining[key_end..].trim_start();
+        if let Some(after_eq) = remaining.strip_prefix('=') {
+            remaining = after_eq.trim_start();
+            let (value, rest) = if let Some(rest) = remaining.strip_prefix('"') {
+                rest.split_once('"').map(|(value, rest)| (value, rest))
+            } else if let Some(rest) = remaining.strip_prefix('\'') {
+                rest.split_once('\'').map(|(value, rest)| (value, rest))
+            } else {
+                let end = remaining.find(char::is_whitespace).unwrap_or(remaining.len());
+                Some((&remaining[..end], &remaining[end..]))
+            }?;
+            if key.eq_ignore_ascii_case(name) {
+                return Some(value.to_string());
+            }
+            remaining = rest;
+        }
+    }
+    None
+}
+
+fn html_text(html: &str) -> String {
+    let mut text = String::new();
+    let mut tag = String::new();
+    let mut in_tag = false;
+    let mut skip = false;
+    for ch in html.chars() {
+        if in_tag {
+            if ch == '>' {
+                let name = tag.trim().trim_start_matches('/').split_ascii_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+                if matches!(name.as_str(), "script" | "style") {
+                    skip = !tag.trim_start().starts_with('/');
+                }
+                if !skip && matches!(name.as_str(), "br" | "p" | "div" | "li" | "h1" | "h2" | "h3" | "tr") {
+                    text.push('\n');
+                }
+                in_tag = false;
+                tag.clear();
+            } else {
+                tag.push(ch);
+            }
+        } else if ch == '<' {
+            in_tag = true;
+            tag.clear();
+        } else if !skip {
+            text.push(ch);
+        }
+    }
+    decode_html(&text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn decode_html(text: &str) -> String {
+    text.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use claude_agent_sdk_rs::{McpToolResultContent, ToolResult, create_sdk_mcp_server, tool};
+
+    #[test]
+    fn search_results_extract_titles_and_unwrap_duckduckgo_redirects() {
+        let html = r#"<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpage&amp;x=1">Example &amp; Company</a>"#;
+        assert_eq!(search_results(html), ["- Example & Company — https://example.com/page"]);
+    }
+
+    #[test]
+    fn page_text_omits_markup_and_embedded_scripts() {
+        assert_eq!(html_text("<h1>Title</h1><script>hidden()</script><p>A &amp; B</p>"), "Title A & B");
+    }
+
+    #[test]
+    fn public_page_urls_are_limited_to_standard_web_ports() {
+        assert!(validate_web_url(&reqwest::Url::parse("https://example.com").unwrap()).is_ok());
+        assert!(validate_web_url(&reqwest::Url::parse("http://example.com:11434").unwrap()).is_err());
+        assert!(validate_web_url(&reqwest::Url::parse("https://user:pass@example.com").unwrap()).is_err());
+    }
+
+    #[tokio::test]
+    async fn only_allowed_mcp_tools_are_exposed_and_invoked() {
+        let lookup = tool!("lookup", "Read a value.", json!({"type": "object"}), |_args: Value| async {
+            Ok(ToolResult {
+                content: vec![McpToolResultContent::Text { text: "value".into() }],
+                is_error: false,
+            })
+        });
+        let server = McpServerConfig::Sdk(create_sdk_mcp_server("test", "1.0", vec![lookup]));
+        let call = Call {
+            server_tools: vec!["mcp__test__lookup".into()],
+            ..Call::writing("", "", json!({"type": "object"}))
+        };
+        let (definitions, handlers) = ollama_tools(&call, &HashMap::from([("test".into(), server)]), &call.server_tools).await.unwrap();
+
+        assert_eq!(definitions[0]["function"]["name"], "mcp__test__lookup");
+        assert_eq!(call_mcp_tool(&handlers, "mcp__test__lookup", json!({})).await.unwrap(), "value");
+        assert!(call_mcp_tool(&handlers, "mcp__test__hidden", json!({})).await.is_err());
+    }
 }
 
 async fn report_tool(state: &AppState, ctx: &Ctx, name: &str, input: Value) {
@@ -241,7 +570,10 @@ async fn report_tool(state: &AppState, ctx: &Ctx, name: &str, input: Value) {
         x::SEARCH => format!("searching X \"{}\"…", input["query"].as_str().unwrap_or_default()),
         x::READ => format!("reading X post {}…", short_url(input["post"].as_str().unwrap_or_default())),
         directory::SEARCH => {
-            let words = ["q", "category", "city", "country"].iter().filter_map(|k| input[*k].as_str()).filter(|s| !s.trim().is_empty());
+            let words = ["q", "category", "city", "country"]
+                .iter()
+                .filter_map(|k| input[*k].as_str())
+                .filter(|s| !s.trim().is_empty());
             format!("searching the company database for \"{}\"…", words.collect::<Vec<_>>().join(" "))
         }
         directory::LOOKALIKES => "finding companies like your customers in the company database…".to_string(),
@@ -294,18 +626,12 @@ async fn report_tool(state: &AppState, ctx: &Ctx, name: &str, input: Value) {
     let _ = events::emit(state, ctx.run.id, step, "log", &line, json!({})).await;
 }
 
-/// Short single-line remarks ("Now checking the team page") read like progress lines. Longer text is
-/// Claude thinking out loud and stays out of the log.
-async fn report_text(state: &AppState, ctx: &Ctx, text: &str) {
-    let text = text.trim();
-    if text.is_empty() || text.len() > 120 || text.contains('\n') {
-        return;
-    }
-    let _ = events::emit(state, ctx.run.id, ctx.step(), "log", text, json!({})).await;
-}
-
 fn short_url(url: &str) -> String {
     let rest = url.split("://").nth(1).unwrap_or(url);
     let rest = rest.strip_prefix("www.").unwrap_or(rest).trim_end_matches('/');
-    if rest.chars().count() > 60 { format!("{}…", rest.chars().take(59).collect::<String>()) } else { rest.to_string() }
+    if rest.chars().count() > 60 {
+        format!("{}…", rest.chars().take(59).collect::<String>())
+    } else {
+        rest.to_string()
+    }
 }

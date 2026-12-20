@@ -1,4 +1,4 @@
-//! Agent runs: every Claude-powered task is a row in agent_runs, picked up by the worker.
+//! Agent runs: every model-powered task is a row in agent_runs, picked up by the worker.
 //! Routes call `enqueue` (and `leads_without_initial` to refuse empty write runs). The worker, SDK wrapper and task implementations live in this module.
 
 pub mod ask;
@@ -155,7 +155,7 @@ impl Outcome {
     }
 }
 
-/// One executing run. Steps report progress through it and Claude calls add their cost to the run.
+/// One executing run. Steps report progress through it and model calls add their cost to the run.
 pub struct Ctx {
     pub state: AppState,
     pub run: AgentRun,
@@ -224,7 +224,7 @@ pub fn spawn_workers(state: AppState) {
     tokio::spawn(async move { crate::mail::every(Duration::from_secs(3600), || expire_visitor_data(&s.db), "visitor data cleanup").await });
 
     tokio::spawn(async move {
-        // A previous process died mid-run. Its Claude subprocesses are gone, so start those runs over.
+        // A previous process died mid-run, so start its abandoned runs over.
         if let Err(e) = sqlx::query("update agent_runs set status = 'queued', started_at = null where status = 'running'")
             .execute(&state.db)
             .await
@@ -310,7 +310,7 @@ async fn execute(state: AppState, run: AgentRun) {
     let ctx = Ctx { state: state.clone(), run, step: AtomicI32::new(0) };
     tracing::info!(%run_id, kind = %ctx.run.kind, "agent run started");
 
-    // Dropping the task future on cancel also kills the Claude subprocess it is waiting on.
+    // Dropping the task future on cancel also stops the in-flight model request.
     let result = tokio::select! {
         r = dispatch(&ctx) => Some(r),
         _ = wait_for_cancel(&state.db, run_id) => None,

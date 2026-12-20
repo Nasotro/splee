@@ -118,11 +118,11 @@ function kpis(t?: AnalyticsTotals, p?: AnalyticsTotals): Kpi[] {
       change: change((t, p) => rateChange(t.bounce_rate, p.bounce_rate, false)),
     },
     { label: "Unsubscribes", value: t && num(t.unsubscribes), change: change((t, p) => countChange(t.unsubscribes, p.unsubscribes, false)) },
-    { label: "Spend", title: "Claude cost plus email cost.", value: t && cost(t.spend_micros), change: change((t, p) => countChange(t.spend_micros, p.spend_micros, null)) },
+    { label: "Spend", title: "Model API cost plus email cost.", value: t && cost(t.spend_micros), change: change((t, p) => countChange(t.spend_micros, p.spend_micros, null)) },
     {
-      label: "Claude cost",
-      // On a Claude subscription nothing is billed per run, so make clear what the figure means.
-      title: "What Claude Code reports for the agent runs started in these dates. On a Claude subscription that's the equivalent API price, not a bill. A mailbox filter leaves it out, since runs don't belong to a mailbox.",
+      label: "Model cost",
+      // Local Ollama inference has no model API charge, so make clear what the figure means.
+      title: "Model API spend for agent runs started in these dates. Local Ollama inference records $0; a mailbox filter leaves it out, since runs don't belong to a mailbox.",
       value: t && cost(t.claude_cost_micros),
       change: change((t, p) => countChange(t.claude_cost_micros, p.claude_cost_micros, null)),
     },

@@ -89,7 +89,7 @@ async fn cancel(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>)
 }
 
 /// Queues a failed or cancelled project run again with the same input. Classifying and drafting replies have no other
-/// button, so this is the only way to redo them after, say, hitting a Claude usage limit.
+/// button, so this is the only way to redo them after, say, hitting a local model resource limit.
 async fn retry(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     let run = load(&state.db, auth.org_id, id).await?;
     if !matches!(run.status.as_str(), "failed" | "cancelled") {

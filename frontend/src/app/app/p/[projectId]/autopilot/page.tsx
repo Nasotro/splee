@@ -31,11 +31,10 @@ function problem(s: ProjectSettings) {
 export default function AutopilotPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const { data: status } = useSWR<AutopilotStatus>(`/projects/${projectId}/autopilot`, fetcher);
-
   return (
     <ProjectSettingsPage
       title="Autopilot"
-      description="Campaigns that keep themselves stocked with new leads and emails, within a monthly budget."
+      description="Campaigns that keep themselves stocked with new leads and emails, within a monthly spend budget and lead cap."
       problem={problem}
     >
       {(s, update) => (
@@ -52,8 +51,8 @@ export default function AutopilotPage() {
           >
             <div className="grid gap-4 sm:grid-cols-2">
               <Field
-                label="Claude budget"
-                hint={status ? `${money(status.spent_micros)} spent so far, counting your own runs.` : "Counting your own runs."}
+                label="Model budget"
+                hint="Local Ollama inference records $0 in model API spend; email costs are separate."
               >
                 <div className="relative">
                   <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground">$</span>

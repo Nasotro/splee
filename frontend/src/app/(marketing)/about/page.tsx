@@ -18,7 +18,7 @@ const principles = [
   {
     icon: Code,
     title: "It's yours to run",
-    body: "Splee is free and open source under the AGPL-3.0. You host it, it uses your Claude account, and the data stays in your database.",
+    body: "Splee is free and open source under the AGPL-3.0. You host it, run its model locally with Ollama, and keep the data in your database.",
   },
 ];
 

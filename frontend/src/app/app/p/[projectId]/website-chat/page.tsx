@@ -155,7 +155,7 @@ export default function WebsiteChatPage({ params }: PageProps<"/app/p/[projectId
                 </Field>
               </Section>
 
-              <Section title="Limits" description="Each answer is one call to a small Claude model. Past either limit, the chat asks visitors for their email instead.">
+              <Section title="Limits" description="Each answer is one call to the local Ollama model. Past either limit, the chat asks visitors for their email instead.">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Answers per day" hint={`${num(data.usage.today_messages)} today, counted in UTC`}>
                     <NumberInput min={1} max={5000} step={1} value={s.daily_messages} onValueChange={(n) => update({ daily_messages: Math.round(n) })} />

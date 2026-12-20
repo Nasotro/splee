@@ -1,6 +1,6 @@
 //! Lead scoring: a 0-100 score per lead and company that puts the likeliest buyers first, from the signals Splee already
 //! keeps. Fit (0-50) is how well the company matches the targeting, and intent (0-50) is what it did lately, fading with
-//! time. No Claude tokens: the worker reads each project's facts in a few set-based queries, scores them here and writes
+//! time. No model calls: the worker reads each project's facts in a few set-based queries, scores them here and writes
 //! them back in batches. It scores a project at most every THROTTLE_MINUTES, when something it reads changed, and every
 //! REFRESH_MINUTES anyway so intent fades and "yesterday" stays true. refresh_lead scores one lead on demand.
 

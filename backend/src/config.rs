@@ -13,12 +13,13 @@ pub struct Config {
     pub unsubscribe_url: String,
     pub bind_addr: String,
     pub agent_model: String,
+    pub ollama_url: String,
     pub agent_concurrency: usize,
     /// Off for a test backend on a database with live campaigns: approved emails wait instead of going out.
     pub sending_enabled: bool,
     /// Path to the `bird` CLI. When set, research runs can search and read X as the account bird is logged in as.
     pub bird_bin: Option<String>,
-    /// False makes sign-up invite-only after the first account, so strangers can't run agents on the host's Claude account.
+    /// False makes sign-up invite-only after the first account, so strangers can't use the host's local agent resources.
     pub open_signup: bool,
     /// False turns off agent runs for signed-out visitors: the demo, the company explorer and the support chat.
     pub public_agent: bool,
@@ -152,8 +153,9 @@ impl Config {
             unsubscribe_url: env::var("UNSUBSCRIBE_URL").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| public_url.clone()),
             public_url,
             bind_addr: env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8787".into()),
-            agent_model: env::var("AGENT_MODEL").unwrap_or_else(|_| "claude-sonnet-5-5".into()),
-            agent_concurrency: env::var("AGENT_CONCURRENCY").ok().and_then(|v| v.parse().ok()).unwrap_or(2),
+            agent_model: env::var("AGENT_MODEL").unwrap_or_else(|_| "qwen3:8b".into()),
+            ollama_url: env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into()),
+            agent_concurrency: env::var("AGENT_CONCURRENCY").ok().and_then(|v| v.parse().ok()).unwrap_or(1),
             sending_enabled: env::var("SENDING_ENABLED").map(|v| v != "false").unwrap_or(true),
             bird_bin: env::var("BIRD_BIN").ok().filter(|v| !v.is_empty()),
             open_signup: env::var("OPEN_SIGNUP").map(|v| v != "false").unwrap_or(true),
@@ -242,6 +244,7 @@ impl Config {
             unsubscribe_url: String::new(),
             bind_addr: String::new(),
             agent_model: String::new(),
+            ollama_url: String::new(),
             agent_concurrency: 0,
             sending_enabled: false,
             bird_bin: None,

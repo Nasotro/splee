@@ -1,5 +1,5 @@
 //! Autopilot: keeps each working campaign stocked with written emails for the next few days, one agent run at a time,
-//! within the month's Claude budget and cap on new leads contacted. Poor campaigns are left to the hourly optimizer,
+//! within the month's model budget and cap on new leads contacted. Poor campaigns are left to the hourly optimizer,
 //! which pauses them, and a paused campaign gets no more runs.
 
 use chrono::{Datelike, TimeZone, Utc};
@@ -43,7 +43,7 @@ pub fn next_month(now: Ts) -> Ts {
     Utc.with_ymd_and_hms(year, month, 1, 0, 0, 0).single().expect("the first of a month at midnight UTC exists")
 }
 
-/// What Claude cost the project since `since`, in micro-dollars, counting the runs people started by hand too.
+/// What model inference cost the project since `since`, in micro-dollars, counting the runs people started by hand too.
 pub async fn spent_since(db: &PgPool, project_id: Uuid, since: Ts) -> sqlx::Result<i64> {
     sqlx::query_scalar("select (coalesce(sum(cost_usd), 0) * 1000000)::bigint from agent_runs where project_id = $1 and created_at >= $2")
         .bind(project_id)
@@ -246,7 +246,7 @@ pub async fn check(state: &AppState, project_id: Uuid, now: Ts) -> anyhow::Resul
         return note(db, project_id, now, waiting).await;
     };
 
-    // Companies like the project's customers cost no Claude tokens, so they're tried before a run searches. The next check
+    // Companies like the project's customers cost no model calls, so they're tried before a run searches. The next check
     // finds people at them.
     if let Step::FindCompanies(count) = step {
         let added = crate::lookalikes::autopilot_add(db, s.org_id, project_id, campaign.id, count).await?;

@@ -274,7 +274,7 @@ function ConfirmBody({ confirm, onRedo }: { confirm: { redo: boolean; estimate: 
         <p className="text-pretty">Every company already has an answer to every question. Tick below to ask again.</p>
       ) : (
         <p className="text-pretty">
-          The agent answers {plural(e.answers, "question")} at {plural(e.companies, "company", "companies")}, best score first, with one Claude call per
+          The agent answers {plural(e.answers, "question")} at {plural(e.companies, "company", "companies")}, best score first, with one model call per
           company.
           {e.cost_per_company_micros !== null && ` About ${money(e.cost_per_company_micros * e.companies)}, going by your last research.`}
           {e.more > 0 && ` ${plural(e.more, "more company", "more companies")} can go in the next batch.`}

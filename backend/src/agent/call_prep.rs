@@ -1,7 +1,7 @@
 //! Call prep: before an open call comes due, the agent writes the caller a talk track from what Splee knows about the
 //! lead (briefs::gather): an opener tied to something they did, questions to ask, the objections they're likely to raise
 //! with answers, a voicemail to leave and one reminder from the coaching the caller got on recent calls (coaching.rs).
-//! One Claude call per call, without searching the web. It shows on the Calls page and beside the dialer.
+//! One model call per call, without searching the web. It shows on the Calls page and beside the dialer.
 
 use std::time::Duration;
 

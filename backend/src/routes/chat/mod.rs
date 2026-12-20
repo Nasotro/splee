@@ -39,7 +39,7 @@ use crate::state::AppState;
 use crate::visitors;
 
 pub fn router() -> Router<AppState> {
-    router_with(Arc::new(chat::Claude))
+    router_with(Arc::new(chat::Ollama))
 }
 
 pub fn router_with(model: Arc<dyn Model>) -> Router<AppState> {

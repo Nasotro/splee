@@ -11,7 +11,7 @@ const things = [
   },
   {
     title: "Yours to run",
-    body: "Run it yourself with your own Claude account and mailboxes. No credits, no per-email fees",
+    body: "Run it yourself with a local Ollama model and your own mailboxes. No model API fees; your mailbox provider's fees still apply.",
     tilt: "lg:rotate-1",
   },
 ];

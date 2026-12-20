@@ -58,7 +58,7 @@ struct ProjectStats {
     segments: Vec<SegmentWithStats>,
 }
 
-/// Lifetime funnel and cost of a project. Spend is real cost: Claude's reported cost per agent run plus each sent email's mailbox price.
+/// Lifetime funnel and cost of a project. Model API cost is zero for local Ollama; email spend is each sent email's mailbox price.
 pub(super) async fn totals(db: &PgPool, id: Uuid) -> sqlx::Result<Totals> {
     let mut totals = sqlx::query_as::<_, Totals>(
         "select

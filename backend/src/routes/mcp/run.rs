@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::auth::ApiKeyAuth;
-use crate::company_filters::{Claude, Model};
+use crate::company_filters::{Model, Ollama};
 use crate::error::{AppError, AppResult};
 use crate::routes::api_v1 as v1;
 use crate::state::AppState;
@@ -100,7 +100,7 @@ pub(super) async fn run(state: &AppState, auth: ApiKeyAuth, name: &str, mut args
         "search_companies" => async { value(v1::search_companies(st(), auth, Query(parse(a)?), Query(parse(a)?)).await?) }.await,
         "find_companies_by_domains" => async { value(v1::companies_by_domains(st(), auth, Json(parse(a)?)).await?) }.await,
         "fill_company_filters" => async {
-            let model: Arc<dyn Model> = Arc::new(Claude);
+            let model: Arc<dyn Model> = Arc::new(Ollama);
             value(v1::companies_filters(st(), auth, Extension(model), Json(parse(a)?)).await?)
         }
         .await,

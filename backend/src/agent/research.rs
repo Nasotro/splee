@@ -1,6 +1,6 @@
 //! Research questions: the team asks something about every company, like "Do they sell to hospitals?", and the agent
 //! answers it for each company from its website and the web. Each run answers every picked question for up to `CHUNK`
-//! companies, one Claude call per company, so a company's site is read once for all its questions.
+//! companies, one model call per company, so a company's site is read once for all its questions.
 
 use std::collections::HashMap;
 

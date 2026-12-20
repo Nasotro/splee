@@ -66,7 +66,7 @@ pub(in crate::routes) struct ProjectControls {
     send_end_hour: i32,
     /// Keeps sending campaigns stocked with written emails within the monthly budget and lead cap.
     autopilot: bool,
-    /// Claude spend a calendar month (UTC) may reach, counting runs started by hand.
+    /// Model spend a calendar month (UTC) may reach, counting runs started by hand.
     autopilot_budget_micros: i64,
     /// New leads emailed a month.
     autopilot_lead_cap: i32,

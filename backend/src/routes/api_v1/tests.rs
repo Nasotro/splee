@@ -22,7 +22,7 @@ struct Api {
 
 impl Api {
     async fn start(db: &PgPool, limits: Limits) -> Self {
-        Self::start_with(db, limits, Arc::new(crate::company_filters::Claude)).await
+        Self::start_with(db, limits, Arc::new(crate::company_filters::Ollama)).await
     }
 
     async fn start_with(db: &PgPool, limits: Limits, model: Arc<dyn crate::company_filters::Model>) -> Self {
@@ -651,7 +651,7 @@ async fn sending_domains_are_suggested_and_checked_with_the_organizations_porkbu
     let cfg = crate::config::Config { porkbun_api_url: porkbun, ..(*base.cfg).clone() };
     let state = AppState { cfg: Arc::new(cfg), rate_limits: RateLimiter::new(LIMITS), ..base };
     let secret = state.cfg.app_secret.clone();
-    let api = Api::serve(state, Arc::new(crate::company_filters::Claude)).await;
+    let api = Api::serve(state, Arc::new(crate::company_filters::Ollama)).await;
 
     let (status, body) = api.get("/v1/sending-domains/suggestions?domain=acme.com").await;
     assert_eq!((status, body["error"].as_str()), (400, Some("Connect your Porkbun account first")));
@@ -1377,7 +1377,7 @@ async fn my_copy_switches_mode_and_source_without_losing_text_and_stays_in_its_o
     assert_eq!(saved["campaign_ids"], json!([segment]));
     assert_eq!(api.get(&mine).await.1["body"], "How is {{company}}?");
 
-    // What leads get: the text filled in for each, with no Claude call.
+    // What leads get: the text filled in for each, with no model call.
     let (status, preview) = api.get(&format!("{mine}/preview")).await;
     assert_eq!(status, 200, "{preview}");
     let emails = preview["emails"].as_array().unwrap();

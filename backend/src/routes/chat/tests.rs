@@ -7,7 +7,7 @@ use serde_json::json;
 use super::*;
 use crate::chat::Reply;
 
-/// Answers from a queue and keeps every prompt it got, so tests never call Claude.
+/// Answers from a queue and keeps every prompt it got, so tests never call Ollama.
 #[derive(Default)]
 struct Fake {
     replies: Mutex<VecDeque<Reply>>,

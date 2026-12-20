@@ -16,7 +16,7 @@ use super::util_input;
 use super::util_lead_import::{self, NewLead};
 use super::util_pagination::PageQuery;
 use crate::auth::Auth;
-use crate::company_filters::{self, Claude, Described};
+use crate::company_filters::{self, Described, Ollama};
 use crate::directory::{self, Country, Listing, Search};
 use crate::directory_queue::{self, DirectoryImport};
 use crate::error::{AppError, AppResult};
@@ -102,7 +102,7 @@ pub(crate) struct DescribeBody {
 
 /// The filters a sentence like "dentists in Leeds that list an email" stands for, for the page to fill in.
 async fn filters_from_text(State(state): State<AppState>, auth: Auth, Json(body): Json<DescribeBody>) -> AppResult<Json<Described>> {
-    Ok(Json(company_filters::describe(&state, &Claude, auth.org_id, &body.query).await?))
+    Ok(Json(company_filters::describe(&state, &Ollama, auth.org_id, &body.query).await?))
 }
 
 /// The most domains one lookup takes.

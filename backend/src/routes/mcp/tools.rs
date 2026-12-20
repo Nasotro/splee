@@ -1001,7 +1001,7 @@ pub(super) fn tools() -> Vec<Value> {
                 "send_start_hour": { "type": "integer", "minimum": 0, "maximum": 23, "description": "Optional" },
                 "send_end_hour": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Optional. After send_start_hour" },
                 "autopilot": { "type": "boolean", "description": "Optional. Keeps sending campaigns stocked with written emails" },
-                "autopilot_budget_micros": { "type": "integer", "minimum": 0, "description": "Optional. Claude spend a month in micro-dollars" },
+                "autopilot_budget_micros": { "type": "integer", "minimum": 0, "description": "Optional. Monthly model spend budget in micro-dollars; local Ollama inference records no API spend" },
                 "autopilot_lead_cap": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "Optional. New leads emailed a month" },
                 "autopilot_auto_send": { "type": "boolean", "description": "Optional. Autopilot's emails go out without approval" },
                 "review_window_hours": { "type": ["integer", "null"], "minimum": 1, "maximum": 72,
@@ -1180,7 +1180,7 @@ pub(super) fn tools() -> Vec<Value> {
             "research_companies",
             "Research companies",
             "Queues the agent to answer the project's research questions for its companies from their websites and the web, up to \
-             200 companies a call, best score first. Each company is one Claude call, costed like any run. By default every \
+             200 companies a call, best score first. Each company is one model call, costed like any run. By default every \
              question, every company that isn't excluded, and only answers not found yet. companies says how many were queued and \
              more how many are left for another call. Answers take a few minutes, then show in list_research.",
             json!({
