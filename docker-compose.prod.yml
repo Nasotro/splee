@@ -1,0 +1,50 @@
+# Production stack for a host that already terminates HTTPS and sets X-Forwarded-For
+# (Coolify/Traefik, Caddy, nginx). Only the frontend gets a public domain; it proxies
+# /api/* to the backend. See "Running it for real" in the README.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: splee
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      POSTGRES_DB: splee
+    volumes:
+      - splee-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U splee -d splee"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    expose: ["5432"]
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      # Same name as the db service above; overrides any DATABASE_URL from env_file.
+      DATABASE_URL: postgres://splee:${DB_PASSWORD}@db:5432/splee
+      BIND_ADDR: 0.0.0.0:8787
+    # For OLLAMA_URL=http://host.docker.internal:11434 on a host Ollama.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose: ["8787"]
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # next.config.ts bakes the /api/* proxy target at build time.
+        API_URL: http://backend:8787
+        NEXT_PUBLIC_SOURCE_URL: https://github.com/Poulpip/splee
+    depends_on:
+      - backend
+    expose: ["3333"]
+    restart: unless-stopped
+
+volumes:
+  splee-db:
