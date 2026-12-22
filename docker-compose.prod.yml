@@ -32,6 +32,12 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     expose: ["8787"]
+    entrypoint:
+      - sh
+      - -c
+      - "/usr/local/bin/splee >> /diag/backend.log 2>&1 & tail -f /diag/backend.log"
+    volumes:
+      - diag:/diag
     restart: unless-stopped
 
   frontend:
@@ -44,7 +50,10 @@ services:
     depends_on:
       - backend
     expose: ["3333"]
+    volumes:
+      - diag:/app/public/_diag
     restart: unless-stopped
 
 volumes:
   splee-db:
+  diag:
